@@ -18,6 +18,26 @@ jobs:
         working-directory: worker
         run: npm ci
 
+      - name: Generate wrangler.toml
+        working-directory: worker
+        run: |
+          python3 - <<'PY'
+          import os
+          open('wrangler.toml', 'w').write(
+              'name = "uptime-worker"\n'
+              'main = "src/index.ts"\n'
+              'compatibility_date = "2024-02-08"\n'
+              '\n'
+              '[[d1_databases]]\n'
+              'binding = "DB"\n'
+              'database_name = "uptime-db"\n'
+              f'database_id = "{os.environ["DB_ID"]}"\n'
+          )
+          PY
+          cat wrangler.toml
+        env:
+          DB_ID: ${{ secrets.D1_DATABASE_ID }}
+
       - name: Apply idempotent schema
         uses: cloudflare/wrangler-action@v3
         with:
