@@ -188,3 +188,42 @@ jobs:
                   print(f"  {n}: parse error {e}")
           print("TOTAL cron triggers:", total, "/ 5 (free limit)")
           PY
+
+  zones:
+    name: Probe Zones and Access
+    runs-on: ubuntu-latest
+    steps:
+      - name: List zones
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          echo "--- GET /zones"
+          curl -sS "https://api.cloudflare.com/client/v4/zones?per_page=50" \
+            -H "Authorization: Bearer ${CF_TOKEN}" -o /tmp/z.json -w "HTTP %{http_code}\n"
+          python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/z.json'))
+          print("success:", d.get("success"), "errors:", d.get("errors"))
+          for z in d.get("result") or []:
+              print(f"  zone={z.get('name')}  status={z.get('status')}  id={z.get('id')}")
+          PY
+
+      - name: Access apps
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          echo "--- GET /accounts/{id}/access/apps"
+          curl -sS "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/access/apps" \
+            -H "Authorization: Bearer ${CF_TOKEN}" -o /tmp/a.json -w "HTTP %{http_code}\n"
+          cat /tmp/a.json | head -c 600; echo
+
+      - name: Pages custom domains
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          echo "--- GET pages project domains"
+          curl -sS "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/pages/projects/uptime-monitor/domains" \
+            -H "Authorization: Bearer ${CF_TOKEN}" -o /tmp/pd.json -w "HTTP %{http_code}\n"
+          cat /tmp/pd.json | head -c 500; echo
