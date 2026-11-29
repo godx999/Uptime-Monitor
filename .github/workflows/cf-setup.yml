@@ -282,3 +282,47 @@ jobs:
           finally:
               cleanup()
           PY
+
+  bind-worker:
+    name: Bind Worker to Pages
+    runs-on: ubuntu-latest
+    steps:
+      - name: PATCH service binding
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          acct, tok = os.environ['CF_ACCOUNT'], os.environ['CF_TOKEN']
+          base = f"https://api.cloudflare.com/client/v4/accounts/{acct}/pages/projects/uptime-monitor"
+
+          def api(method, url, data=None):
+              cmd = ['curl', '-sS', '-X', method, url, '-H', f'Authorization: Bearer {tok}']
+              if data is not None:
+                  cmd += ['-H', 'Content-Type: application/json', '--data-binary', json.dumps(data)]
+              return json.loads(subprocess.run(cmd, capture_output=True, text=True).stdout)
+
+          proj = api('GET', base)
+          if not proj.get('success'):
+              print('GET failed:', proj.get('errors')); raise SystemExit(1)
+
+          dc = proj['result'].get('deployment_configs') or {}
+          prod = dc.get('production') or {}
+          prev = dc.get('preview') or {}
+
+          for cfg in (prod, prev):
+              cfg['fail_open'] = True   # 必须两个环境一致，否则 8000066
+              svcs = cfg.get('services') or {}
+              svcs['WORKER'] = {'service': 'uptime-worker', 'environment': 'production'}
+              cfg['services'] = svcs
+
+          r = api('PATCH', base, {'deployment_configs': {'production': prod, 'preview': prev}})
+          print('PATCH success:', r.get('success'), 'errors:', r.get('errors'))
+
+          chk = api('GET', base)
+          got = ((chk.get('result') or {}).get('deployment_configs') or {}).get('production', {}).get('services') or {}
+          print('services now:', json.dumps(got, ensure_ascii=False))
+          print('env_vars kept:', list(((chk.get('result') or {}).get('deployment_configs') or {}).get('production', {}).get('env_vars', {}).keys()))
+          PY
