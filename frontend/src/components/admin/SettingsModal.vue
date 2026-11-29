@@ -48,6 +48,19 @@
                   <span class="text-sm font-medium text-slate-300">自定义页脚 / 备案信息 <span class="text-xs font-normal text-slate-500">可选</span></span>
                   <input v-model.trim="settings.custom_footer" placeholder="例如: 粤ICP备XXXXXXXX号" class="w-full border border-slate-700 rounded-xl px-3 py-2.5 text-sm bg-slate-800/80 text-white focus:border-emerald-500 outline-none">
                 </label>
+
+                <label class="flex items-start gap-3 p-4 rounded-xl border border-slate-700 hover:border-emerald-500/50 cursor-pointer select-none transition-colors bg-slate-800/50">
+                  <input type="checkbox" v-model="hideUrlOn" class="mt-0.5 w-5 h-5 rounded accent-emerald-500 shrink-0">
+                  <div class="grid gap-1">
+                    <span class="text-sm font-medium text-slate-300">对访客隐藏监控域名</span>
+                    <p class="text-xs text-slate-500 leading-relaxed">开启后，未登录访客只能看到名称，域名在服务端就被清空（不是前端遮挡，抓包也拿不到）。管理员在后台仍能看到完整地址。默认开启。</p>
+                  </div>
+                </label>
+
+                <p v-if="hideUrlOn" class="text-xs text-amber-400/80 flex items-start gap-1.5">
+                  <svg class="w-3.5 h-3.5 mt-0.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"/></svg>
+                  <span>注意：Worker 的 workers.dev 直连地址不受此开关影响，如需彻底封闭请另行限制该入口。</span>
+                </p>
               </section>
 
               <section class="space-y-4">
@@ -138,7 +151,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue';
+import { ref, computed } from 'vue';
 import { useAuth } from '../../composables/useAuth';
 import { useToast } from '../../composables/useToast';
 import { API_BASE, fetchT } from '../../utils/api';
@@ -156,6 +169,13 @@ const settings = ref({
     alert_template_down: '',
     alert_template_up: '',
     alert_template_error_rate: '',
+    hide_public_url: '1',
+});
+
+// 布尔开关映射到 '1' / '0' 字符串（后端 settings 是纯文本键值）
+const hideUrlOn = computed({
+    get: () => settings.value.hide_public_url !== '0',
+    set: (v) => { settings.value.hide_public_url = v ? '1' : '0'; },
 });
 
 const authFetch = async (url, opts = {}) => fetchT(url, { ...opts, headers: { ...opts.headers, 'Authorization': `Bearer ${storedToken.value}` } });
@@ -172,6 +192,7 @@ const fetchSettings = async () => {
                 alert_template_down: d.alert_template_down || '',
                 alert_template_up: d.alert_template_up || '',
                 alert_template_error_rate: d.alert_template_error_rate || '',
+                hide_public_url: d.hide_public_url ?? '1',
             };
         }
     } catch {

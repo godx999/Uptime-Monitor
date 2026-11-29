@@ -108,3 +108,4 @@ INSERT OR IGNORE INTO settings (key, value) VALUES ('site_logo_url', '');
 INSERT OR IGNORE INTO settings (key, value) VALUES ('alert_template_down', '错误原因: {reason}');
 INSERT OR IGNORE INTO settings (key, value) VALUES ('alert_template_up', '响应耗时: {latency}ms');
 INSERT OR IGNORE INTO settings (key, value) VALUES ('alert_template_error_rate', '错误率告警：过去 5 分钟内错误率 {error_rate}%，超过阈值 {threshold}%');
+INSERT OR IGNORE INTO settings (key, value) VALUES ('hide_public_url', '1');

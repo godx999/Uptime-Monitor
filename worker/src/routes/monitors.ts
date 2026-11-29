@@ -4,6 +4,25 @@ import { performCheck, updateDomainCertInfo } from '../services/checker';
 
 const monitors = new Hono<{ Bindings: Bindings }>();
 
+/**
+ * 公开接口的域名脱敏。
+ * 读 settings.hide_public_url（'1' 隐藏 / '0' 显示），未配置时默认隐藏。
+ * 只作用于 /public 和 /public/details；后台走 /monitors（已鉴权），不受影响。
+ */
+export async function scrubPublicUrl<T extends object>(env: Bindings, rows: T[]): Promise<T[]> {
+  let hide = true;
+  try {
+    const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'hide_public_url'")
+      .first<{ value: string }>();
+    if (row?.value === '0') hide = false;
+  } catch {
+    // 表结构异常时保持默认隐藏，宁可少露
+  }
+  if (!hide) return rows;
+  return rows.map(r => ({ ...r, url: '' })) as T[];
+}
+
+
 let schemaChecked = false;
 async function ensureMonitorsSchema(db: D1Database) {
   if (schemaChecked) return;
@@ -35,7 +54,8 @@ monitors.get('/public', async (c) => {
     ).all<Pick<Monitor, 'id' | 'name' | 'url' | 'status' | 'last_check' | 'cert_expiry' | 'domain_expiry' | 'paused' | 'tags'>>();
     
     c.header('Cache-Control', 'public, max-age=30, s-maxage=30');
-    return c.json(results || []);
+    const scrubbed = await scrubPublicUrl(c.env, results || []);
+    return c.json(scrubbed);
   } catch (e: unknown) {
     return c.json({ error: e instanceof Error ? e.message : 'Unknown error' }, 500);
   }
@@ -118,7 +138,8 @@ monitors.get('/public/details', async (c) => {
     });
 
     c.header('Cache-Control', 'public, max-age=30, s-maxage=30');
-    return c.json({ monitors: enriched });
+    const scrubbed = await scrubPublicUrl(c.env, enriched);
+    return c.json({ monitors: scrubbed });
   } catch (e: unknown) {
     return c.json({ error: e instanceof Error ? e.message : 'Unknown error' }, 500);
   }

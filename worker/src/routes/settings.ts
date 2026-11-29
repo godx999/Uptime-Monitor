@@ -26,6 +26,7 @@ settings.put('/', async (c) => {
       'alert_template_up',
       'alert_template_error_rate',
       'custom_footer',
+      'hide_public_url',
     ];
     const now = new Date().toISOString();
     for (const key of allowed) {
