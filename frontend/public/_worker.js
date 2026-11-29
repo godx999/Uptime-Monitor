@@ -24,25 +24,38 @@ export default {
 
     // 代理 /api/* → Worker
     if (url.pathname.startsWith('/api/')) {
-      const workerUrl = env.WORKER_URL;
-      if (!workerUrl) {
-        return new Response(
-          JSON.stringify({ error: 'WORKER_URL environment variable is not set' }),
-          { status: 500, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-
       // /api/monitors/public → /monitors/public
       const targetPath = url.pathname.slice(4);
-      const targetUrl = `${workerUrl.replace(/\/$/, '')}${targetPath}${url.search}`;
-
-      const proxyRequest = new Request(targetUrl, {
+      const init = {
         method: request.method,
         headers: request.headers,
         body: ['GET', 'HEAD'].includes(request.method) ? undefined : request.body,
-      });
+      };
 
-      const response = await fetch(proxyRequest);
+      let response;
+
+      if (env.WORKER && typeof env.WORKER.fetch === 'function') {
+        // 首选：Service Binding，账号内部直连，流量不出公网。
+        // 配了这个之后才可以关掉 Worker 的 workers.dev 子域。
+        // 这里的 host 只是占位，Worker 侧 Hono 只按 path 路由。
+        response = await env.WORKER.fetch(
+          new Request(`https://worker.internal${targetPath}${url.search}`, init)
+        );
+      } else {
+        // 回退：公网 HTTP。需要 WORKER_URL，且要求 workers.dev 未关闭。
+        const workerUrl = env.WORKER_URL;
+        if (!workerUrl) {
+          return new Response(
+            JSON.stringify({
+              error: 'Neither WORKER service binding nor WORKER_URL is configured',
+            }),
+            { status: 500, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        response = await fetch(
+          new Request(`${workerUrl.replace(/\/$/, '')}${targetPath}${url.search}`, init)
+        );
+      }
 
       const newHeaders = new Headers(response.headers);
       for (const [key, value] of Object.entries(corsHeaders)) {
