@@ -1,0 +1,110 @@
+name: CF Setup
+
+on:
+  workflow_dispatch:
+
+jobs:
+  init-d1:
+    name: Init D1 Schema
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install deps
+        working-directory: worker
+        run: npm ci
+
+      - name: Apply idempotent schema
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker
+          command: d1 execute uptime-db --remote --file=./schema.init.sql
+
+      - name: Verify tables
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker
+          command: d1 execute uptime-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+
+  probe:
+    name: Probe Cloudflare Resources
+    runs-on: ubuntu-latest
+    steps:
+      - name: Pages projects
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          echo "--- GET /pages/projects"
+          curl -sS "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/pages/projects" \
+            -H "Authorization: Bearer ${CF_TOKEN}" \
+            -o /tmp/pages.json -w "HTTP %{http_code}\n"
+          python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/pages.json'))
+          print("success:", d.get("success"), "errors:", d.get("errors"))
+          for p in d.get("result") or []:
+              print(f"  name={p.get('name')}  subdomain={p.get('subdomain')}  domains={p.get('domains')}")
+          PY
+
+      - name: Worker schedules (GET)
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          echo "--- GET /workers/scripts/uptime-worker/schedules"
+          curl -sS "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/workers/scripts/uptime-worker/schedules" \
+            -H "Authorization: Bearer ${CF_TOKEN}" \
+            -o /tmp/sched.json -w "HTTP %{http_code}\n"
+          cat /tmp/sched.json; echo
+
+      - name: Try PUT cron trigger
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          echo "--- PUT /workers/scripts/uptime-worker/schedules"
+          curl -sS -X PUT "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/workers/scripts/uptime-worker/schedules" \
+            -H "Authorization: Bearer ${CF_TOKEN}" \
+            -H "Content-Type: application/json" \
+            --data '[{"cron":"* * * * *"}]' \
+            -o /tmp/put.json -w "HTTP %{http_code}\n"
+          cat /tmp/put.json; echo
+
+      - name: Count cron triggers across workers
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          echo "--- 枚举所有 Worker 的 schedules（看免费版 5 个配额）"
+          curl -sS "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/workers/scripts" \
+            -H "Authorization: Bearer ${CF_TOKEN}" -o /tmp/scripts.json -w "HTTP %{http_code}\n"
+          python3 - <<'PY'
+          import json, subprocess, os
+          d = json.load(open('/tmp/scripts.json'))
+          names = [s['id'] for s in (d.get('result') or [])]
+          print("workers:", names)
+          acct = os.environ.get('CF_ACCOUNT'); tok = os.environ.get('CF_TOKEN')
+          total = 0
+          for n in names:
+              out = subprocess.run(['curl','-sS',
+                  f'https://api.cloudflare.com/client/v4/accounts/{acct}/workers/scripts/{n}/schedules',
+                  '-H', f'Authorization: Bearer {tok}'], capture_output=True, text=True).stdout
+              try:
+                  r = json.loads(out)
+                  sch = (r.get('result') or {}).get('schedules') or []
+                  if sch:
+                      print(f"  {n}: {[x.get('cron') for x in sch]}")
+                      total += len(sch)
+              except Exception as e:
+                  print(f"  {n}: parse error {e}")
+          print("TOTAL cron triggers:", total, "/ 5 (free limit)")
+          PY
