@@ -54,6 +54,59 @@ jobs:
           workingDirectory: worker
           command: d1 execute uptime-db --remote --command "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
 
+  set-pages-env:
+    name: Set Pages Env Vars
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read + patch + verify
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WORKER_URL: https://uptime-worker.godx.workers.dev
+          PAGE_ORIGIN: https://uptime-monitor-37f.pages.dev
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess
+
+          acct = os.environ['CF_ACCOUNT']
+          tok = os.environ['CF_TOKEN']
+          base = f"https://api.cloudflare.com/client/v4/accounts/{acct}/pages/projects/uptime-monitor"
+
+          def api(method, url, data=None):
+              cmd = ['curl', '-sS', '-X', method, url, '-H', f'Authorization: Bearer {tok}']
+              if data is not None:
+                  cmd += ['-H', 'Content-Type: application/json', '--data-binary', json.dumps(data)]
+              out = subprocess.run(cmd, capture_output=True, text=True).stdout
+              return json.loads(out)
+
+          proj = api('GET', base)
+          if not proj.get('success'):
+              print('GET failed:', proj.get('errors')); raise SystemExit(1)
+
+          dc = proj['result'].get('deployment_configs') or {}
+          prod = dc.get('production') or {}
+          print('--- BEFORE production config ---')
+          print(json.dumps(prod, indent=2, ensure_ascii=False))
+
+          env_vars = prod.get('env_vars') or {}
+          env_vars['WORKER_URL'] = {'value': os.environ['WORKER_URL']}
+          env_vars['ALLOWED_ORIGIN'] = {'value': os.environ['PAGE_ORIGIN']}
+          prod['env_vars'] = env_vars
+
+          r = api('PATCH', base, {'deployment_configs': {'production': prod}})
+          print('--- PATCH ---')
+          print('success:', r.get('success'), 'errors:', r.get('errors'))
+
+          chk = api('GET', base)
+          got = ((chk.get('result') or {}).get('deployment_configs') or {}).get('production', {}).get('env_vars') or {}
+          print('--- AFTER env_vars ---')
+          for k, v in got.items():
+              val = v.get('value') if isinstance(v, dict) else v
+              print(f'  {k} = {val}')
+          ok = got.get('WORKER_URL', {}).get('value') == os.environ['WORKER_URL']
+          print('WORKER_URL set correctly:', ok)
+          PY
+
   probe:
     name: Probe Cloudflare Resources
     runs-on: ubuntu-latest
