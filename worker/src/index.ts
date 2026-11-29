@@ -70,13 +70,22 @@ app.route('/', systemRoutes);
 // 4. 定时任务句柄
 async function runScheduledTasks(env: Bindings) {
   const hour = new Date().getUTCHours();
-  const tasks: Promise<void>[] = [checkSites(env)];
+  const pingAt = new Date().toISOString();
+
+  // 心跳：记录 cron 最后一次真正被触发的时间。
+  // 写失败（例如表结构异常）不影响巡检本身，所以单独 catch 且不 await 到主流程之外。
+  const ping = env.DB.prepare(
+    "INSERT INTO settings (key, value, updated_at) VALUES ('cron_last_ping', ?, ?) " +
+    'ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+  ).bind(pingAt, pingAt).run().catch(() => undefined);
+
+  const tasks: Promise<unknown>[] = [checkSites(env)];
   if (hour === 2) {
     tasks.push(cleanupLogs(env));
     tasks.push(checkExpiryAlerts(env));
     tasks.push(aggregateDailyUptime(env));
   }
-  await Promise.all(tasks);
+  await Promise.all([ping, ...tasks]);
 }
 
 export default {

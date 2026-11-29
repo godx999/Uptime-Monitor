@@ -46,13 +46,15 @@ export const system = new Hono<{ Bindings: Bindings }>();
 
 system.get('/health', async (c) => {
   try {
-    const [monitors, logs, channels, daily, lastLog] = await Promise.all([
+    const [monitors, logs, channels, daily, lastLog, ping] = await Promise.all([
       c.env.DB.prepare('SELECT COUNT(*) as c FROM monitors').first<{ c: number }>(),
       c.env.DB.prepare('SELECT COUNT(*) as c FROM logs').first<{ c: number }>(),
       c.env.DB.prepare('SELECT COUNT(*) as c FROM notification_channels WHERE enabled = 1').first<{ c: number }>(),
       c.env.DB.prepare('SELECT MAX(date) as d FROM daily_uptime').first<{ d: string | null }>(),
       c.env.DB.prepare('SELECT MAX(created_at) as t FROM logs').first<{ t: string | null }>(),
+      c.env.DB.prepare("SELECT value FROM settings WHERE key = 'cron_last_ping'").first<{ value: string }>(),
     ]);
+    const pingAt = ping?.value || null;
     return c.json({
       ok: true,
       checked_at: new Date().toISOString(),
@@ -61,6 +63,9 @@ system.get('/health', async (c) => {
       enabled_channels: channels?.c ?? 0,
       latest_daily_uptime: daily?.d || null,
       latest_log_at: lastLog?.t || null,
+      cron_last_ping: pingAt,
+      // 超过 5 分钟没心跳基本可以判定 cron 没在跑
+      cron_stale: pingAt ? (Date.now() - new Date(pingAt).getTime()) > 300_000 : true,
     });
   } catch (e: unknown) {
     return c.json({ ok: false, error: e instanceof Error ? e.message : 'Unknown error' }, 500);
