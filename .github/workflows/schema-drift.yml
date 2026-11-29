@@ -32,7 +32,7 @@ jobs:
           echo "## 线上健康检查" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo '```json' >> "$GITHUB_STEP_SUMMARY"
-          curl -sS --max-time 20 "https://uptime-worker.godx.workers.dev/health" \
+          curl -sS --max-time 20 "https://uptime-monitor-37f.pages.dev/api/health" \
             -o /tmp/h.json -w "" || echo '{"error":"curl failed"}' > /tmp/h.json
           cat /tmp/h.json >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
