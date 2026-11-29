@@ -227,3 +227,58 @@ jobs:
           curl -sS "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/pages/projects/uptime-monitor/domains" \
             -H "Authorization: Bearer ${CF_TOKEN}" -o /tmp/pd.json -w "HTTP %{http_code}\n"
           cat /tmp/pd.json | head -c 500; echo
+
+  smoke-hide-url:
+    name: Smoke Test Hide URL
+    runs-on: ubuntu-latest
+    steps:
+      - name: Seed temp monitor and verify
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_DB: ${{ secrets.D1_DATABASE_ID }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, time
+
+          acct, tok, dbid = os.environ['CF_ACCOUNT'], os.environ['CF_TOKEN'], os.environ['CF_DB']
+          NAME = '__smoke_hide_url__'
+          SECRET_URL = 'https://very-secret-domain-abc.example.com'
+
+          def d1(sql):
+              out = subprocess.run(['curl','-sS','-X','POST',
+                  f'https://api.cloudflare.com/client/v4/accounts/{acct}/d1/database/{dbid}/query',
+                  '-H', f'Authorization: Bearer {tok}',
+                  '-H', 'Content-Type: application/json',
+                  '--data-binary', json.dumps({'sql': sql})], capture_output=True, text=True).stdout
+              return json.loads(out)
+
+          def cleanup():
+              d1(f"DELETE FROM monitors WHERE name = '{NAME}'")
+              print('cleanup done')
+
+          try:
+              d1(f"DELETE FROM monitors WHERE name = '{NAME}'")
+              r = d1(f"INSERT INTO monitors (name, url, status, paused) VALUES ('{NAME}', '{SECRET_URL}', 'UP', 1)")
+              print('seed:', r.get('success'), r.get('errors'))
+              if not r.get('success'):
+                  raise SystemExit(1)
+
+              time.sleep(2)
+              raw = subprocess.run(['curl','-sS','--max-time','25',
+                  f'https://uptime-worker.godx.workers.dev/monitors/public?nocache={int(time.time())}'],
+                  capture_output=True, text=True).stdout
+              data = json.loads(raw)
+              rows = [m for m in data if m.get('name') == NAME]
+              if not rows:
+                  print('FAIL: 测试监控未出现在公开接口里', raw[:300]); raise SystemExit(1)
+
+              got = rows[0].get('url')
+              print('public url field =', repr(got))
+              print('leaked?', SECRET_URL in raw)
+              if got != '' or SECRET_URL in raw:
+                  print('FAIL: 域名没有被清空'); raise SystemExit(1)
+              print('PASS: 公开接口已清空 url，响应体不含真实域名')
+          finally:
+              cleanup()
+          PY
