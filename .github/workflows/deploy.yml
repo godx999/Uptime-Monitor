@@ -37,10 +37,12 @@ jobs:
           name = "uptime-worker"
           main = "src/index.ts"
           compatibility_date = "2024-02-08"
-
-          [triggers]
-          crons = ["* * * * *"]
+          workers_dev = false
           WRANGLER_EOF
+
+          echo '' >> wrangler.toml
+          echo '[triggers]' >> wrangler.toml
+          echo 'crons = ["* * * * *"]' >> wrangler.toml
 
           echo '' >> wrangler.toml
           echo '[[d1_databases]]' >> wrangler.toml
